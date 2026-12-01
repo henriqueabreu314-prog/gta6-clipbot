@@ -5,6 +5,7 @@ the original clip title, so this can never block a video.
 """
 import json
 import re
+import time
 
 import requests
 
@@ -51,6 +52,15 @@ def configured():
 
 
 _bad_models = set()
+_last_call = [0.0]
+MIN_GAP = 8  # seconds between Gemini calls (free tier allows only a few requests per minute)
+
+
+def _respect_rate_limit():
+    wait = _last_call[0] + MIN_GAP - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_call[0] = time.monotonic()
 
 
 def _candidates(preferred):
@@ -92,30 +102,45 @@ def make_hook(clip, words, cfg):
         cands = _model_cache.get("cands") or _candidates(tcfg.get("model", "gemini-flash-latest"))
         _model_cache["cands"] = cands
         last_error = None
-        for model in cands[:4]:
-            r = requests.post(
-                f"{API}/models/{model}:generateContent",
-                headers=_headers(),
-                json={"contents": [{"parts": [{"text": prompt}]}],
-                      "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}},
-                timeout=60,
-            )
-            if r.status_code in (400, 403, 404):  # model not available for this account: try the next one
-                last_error = f"{model}: {r.status_code} {r.text[:150]}"
-                _bad_models.add(model)
-                continue
-            r.raise_for_status()
-            if model != cands[0]:
-                diag(f"Gemini: a usar o modelo {model}")
-                _model_cache["cands"] = [model] + [c for c in cands if c != model]
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            data = json.loads(text)
-            best = data.get("best") or data.get("title") or (data.get("options") or [""])[0]
-            title = _clean(best, max_chars)
-            if len(title) < 8:
-                return None
-            log(f"Título IA: {title}")
-            return title
+        deadline = time.monotonic() + 180  # never spend more than 3 minutes on one title
+        for model in cands[:5]:
+            for attempt in range(3):
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"Gemini demorou demasiado ({last_error})")
+                _respect_rate_limit()
+                try:
+                    r = requests.post(
+                        f"{API}/models/{model}:generateContent",
+                        headers=_headers(),
+                        json={"contents": [{"parts": [{"text": prompt}]}],
+                              "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}},
+                        timeout=120,
+                    )
+                except requests.exceptions.RequestException as e:  # timeout / network: retry
+                    last_error = f"{model}: {type(e).__name__}"
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                if r.status_code in (429, 500, 502, 503, 504):  # busy or out of free quota: wait, retry
+                    last_error = f"{model}: {r.status_code}"
+                    wait = int(r.headers.get("retry-after") or 0) or 15 * (attempt + 1)
+                    time.sleep(min(wait, 60))
+                    continue
+                if r.status_code in (400, 403, 404):  # model not available for this account
+                    last_error = f"{model}: {r.status_code} {r.text[:150]}"
+                    _bad_models.add(model)
+                    break
+                r.raise_for_status()
+                if model != cands[0]:
+                    diag(f"Gemini: a usar o modelo {model}")
+                    _model_cache["cands"] = [model] + [c for c in cands if c != model]
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                data = json.loads(text)
+                best = data.get("best") or data.get("title") or (data.get("options") or [""])[0]
+                title = _clean(best, max_chars)
+                if len(title) < 8:
+                    return None
+                log(f"Título IA ({model}): {title}")
+                return title
         raise RuntimeError(f"nenhum modelo Gemini disponível ({last_error})")
     except Exception as e:
         detail = ""

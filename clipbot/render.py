@@ -111,19 +111,20 @@ Style: Mark,DejaVu Sans,44,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,1,0,0,0,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = [
-        f"Dialogue: 1,{_ts(0)},{_ts(duration)},Hook,,0,0,0,,{_clean(hook).upper()}",
-        f"Dialogue: 1,{_ts(0)},{_ts(duration)},Credit,,0,0,0,,{_clean(credit)}",
-    ]
+    from .textimg import strip_emoji
+
+    lines = []  # hook and credit are drawn as PNG images (colour emojis), see textimg.py
     wm = watermark or {}
     if wm.get("text"):
         alpha = f"{int((1 - float(wm.get('opacity', 0.6))) * 255):02X}"
         an = _ALIGN.get(wm.get("position", "top-right"), 9)
         lines.append(
-            f"Dialogue: 2,{_ts(0)},{_ts(duration)},Mark,,0,0,0,,{{\\an{an}\\alpha&H{alpha}&}}{_clean(wm['text'])}"
+            f"Dialogue: 2,{_ts(0)},{_ts(duration)},Mark,,0,0,0,,{{\\an{an}\\alpha&H{alpha}&}}{_clean(strip_emoji(wm['text']))}"
         )
     for start, end, text in group_words(words):
-        lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end + 0.05)},Sub,,0,0,0,,{_clean(text).upper()}")
+        text = strip_emoji(text)
+        if text:
+            lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end + 0.05)},Sub,,0,0,0,,{_clean(text).upper()}")
     Path(path).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -133,7 +134,7 @@ def _logo_xy(position, margin=50):
     return x, y
 
 
-def ffmpeg_render(src, ass_name, out, workdir, duration, scale=1.0, logo=None, wm=None):
+def ffmpeg_render(src, ass_name, out, workdir, duration, scale=1.0, logo=None, wm=None, overlays=()):
     # Bitrate chosen so a 60 s clip stays under Telegram's 20 MB download limit.
     # Quality-based encoding (CRF) with a bitrate ceiling so the file stays under MAX_BYTES.
     vbit = int(min(12000, (MAX_BYTES * 8 / 1000 / max(duration, 1)) - 192) * 0.92 * scale)
@@ -144,13 +145,21 @@ def ffmpeg_render(src, ass_name, out, workdir, duration, scale=1.0, logo=None, w
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2,subtitles={ass_name}[base];"
     )
     inputs = ["-i", str(src)]
+    # Text images (title on top, credit at the bottom), each: (png, y expression)
+    for i, (png, y) in enumerate(overlays, start=1):
+        inputs += ["-i", str(png)]
+        graph = graph.replace("[base];", f"[pre{i}];", 1) if i == 1 else graph
+        src_label = "pre1" if i == 1 else f"ov{i - 1}"
+        dst = "base" if i == len(overlays) else f"ov{i}"
+        graph += f"[{src_label}][{i}:v]overlay=(W-w)/2:{y}[{dst}];"
     if logo:
         wm = wm or {}
         x, y = _logo_xy(wm.get("position", "top-right"))
         op = float(wm.get("opacity", 0.6))
         inputs += ["-i", str(logo)]
+        n = len(overlays) + 1
         graph += (
-            f"[1:v]scale=180:-1,format=rgba,colorchannelmixer=aa={op}[logo];"
+            f"[{n}:v]scale=180:-1,format=rgba,colorchannelmixer=aa={op}[logo];"
             f"[base][logo]overlay={x}:{y},format=yuv420p[v]"
         )
     else:
@@ -216,11 +225,16 @@ def render_clip(clip, cfg, workdir):
             logo = None
     # With a logo, the logo is the watermark; otherwise use the text.
     build_ass(words, hook, credit, dur, workdir / "subs.ass", None if logo else wm)
+    from .textimg import render as text_png
+    overlays = [
+        (text_png(hook, workdir / "hook.png", size=74, max_width=940, stroke=7), "300"),
+        (text_png(credit, workdir / "credit.png", size=46, max_width=960, stroke=4, upper=False), "H-h-260"),
+    ]
 
     log("A montar o vídeo vertical...")
     scale = 1.0
     for _ in range(3):
-        ffmpeg_render(raw.name, "subs.ass", out.name, workdir, dur, scale, logo, wm)
+        ffmpeg_render(raw.name, "subs.ass", out.name, workdir, dur, scale, logo, wm, overlays)
         if out.stat().st_size <= MAX_BYTES:
             break
         scale *= 0.8

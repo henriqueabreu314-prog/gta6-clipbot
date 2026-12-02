@@ -229,6 +229,16 @@ def publish_next(cfg, st, tg):
         (c for c in st["clips"].values() if c["status"] == "approved"),
         key=lambda c: c.get("approved_at") or "",
     )
+    auto = False
+    if not queue and cfg.get("auto_publish_if_empty"):
+        # Nothing approved: pick the most-viewed clip waiting for review (never rejected/expired ones)
+        waiting = sorted((c for c in st["clips"].values() if c["status"] == "pending"),
+                         key=lambda c: c.get("views", 0), reverse=True)
+        if waiting:
+            pick = waiting[0]
+            pick["status"], pick["approved_at"], pick["auto_approved"] = "approved", now_iso(), True
+            queue, auto = [pick], True
+            log(f"Aprovação automática: {pick['hook'][:60]}")
     if not queue:
         log("Hora de publicar, mas a fila está vazia.")
         pend = sum(1 for c in st["clips"].values() if c["status"] == "pending")
@@ -301,6 +311,9 @@ def publish_next(cfg, st, tg):
             storage.delete(clip["hq_asset"])
 
     lines = ["📤 Publicado!" if not errors else "⚠️ Publicação com problemas"]
+    if clip.get("auto_approved"):
+        lines[0] = ("🤖 Publiquei automaticamente (não havia vídeos aprovados neste horário)"
+                    if not errors else lines[0])
     lines += [f"{k}: {v}" for k, v in results.items()]
     lines += errors
     for e in errors:

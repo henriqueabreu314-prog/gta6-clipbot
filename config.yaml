@@ -38,6 +38,10 @@ games:
 # false = tudo automático, sem perguntar (opção B)
 approval: true
 
+# Se num horário não houver vídeos aprovados, publica sozinho o mais visto que está à espera
+# (assim saem sempre 3 por dia). false = só publica o que aprovares.
+auto_publish_if_empty: true
+
 # Procura de clips
 search:
   lookback_hours: 168     # procurar clips criados nas últimas X horas (168 = 7 dias, 720 = 30 dias)

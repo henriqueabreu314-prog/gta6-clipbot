@@ -214,6 +214,9 @@ def render_clip(clip, cfg, workdir):
     if clip.get("_ai_title"):
         from .titles import make_hook as ai_hook
         clip["_hook"] = ai_hook(clip, words, cfg) or clip["_hook"]
+    if clip.get("_ai_title"):  # automatic titles only; titles the owner typed are kept as written
+        from .safety import safe_hook
+        clip["_hook"] = safe_hook(clip["_hook"], clip.get("streamer", ""))
     hook = clip["_hook"]
     credit = f"🎮 {clip['channel_url']}"
     wm = cfg.get("watermark") or {}

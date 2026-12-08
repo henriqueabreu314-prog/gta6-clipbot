@@ -37,6 +37,8 @@ Rules:
 - never invent events that the transcript or original title don't support; if unsure, use curiosity instead of facts
 - the streamer's name helps search: use it in most options
 - at most one emoji, at the end (💀 😭 😂 🤯 🔥 😳); no hashtags, no quotation marks around the whole title
+- advertiser-friendly: NO swearing, sexual words, slurs, drugs or graphic words (not even if the streamer says them);
+  if the moment is crude or spicy, describe it playfully without those words ("things got awkward", "Lucia was NOT impressed")
 
 Write 5 different options in different styles, then pick the one most likely to get clicks.
 Return JSON: {{"options": ["...", "...", "...", "...", "..."], "best": "<the chosen option, copied exactly>"}}"""

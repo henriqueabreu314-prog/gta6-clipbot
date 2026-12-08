@@ -232,7 +232,9 @@ def publish_next(cfg, st, tg):
     auto = False
     if not queue and cfg.get("auto_publish_if_empty"):
         # Nothing approved: pick the most-viewed clip waiting for review (never rejected/expired ones)
-        waiting = sorted((c for c in st["clips"].values() if c["status"] == "pending"),
+        from .safety import is_sensitive
+        waiting = sorted((c for c in st["clips"].values() if c["status"] == "pending"
+                          and not is_sensitive(c.get("hook", "")) and not is_sensitive(c.get("title", ""))),
                          key=lambda c: c.get("views", 0), reverse=True)
         if waiting:
             pick = waiting[0]
